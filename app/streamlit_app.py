@@ -27,6 +27,8 @@ st.markdown(
     .sub-title {color: #475569; margin-bottom: 1rem;}
     .winner-box {padding: 0.7rem 1rem; border-radius: 0.7rem; background: #e2f5e9; color: #14532d; font-weight: 600;}
     .hint-box {padding: 0.7rem 1rem; border-radius: 0.7rem; background: #f8fafc; border: 1px solid #e2e8f0; color: #0f172a;}
+    .section-card {padding: 0.8rem 1rem; border-radius: 0.7rem; background: #f8fafc; border: 1px solid #e2e8f0; color: #0f172a; margin-bottom: 0.7rem;}
+    .mono {font-family: Consolas, 'Courier New', monospace;}
     </style>
     """,
     unsafe_allow_html=True,
@@ -156,32 +158,68 @@ def pipeline_card(
             st.caption(ctx.text[:450] + ("..." if len(ctx.text) > 450 else ""))
 
 
-def render_interactive_comparison_graph(
-    b_em: float, a_em: float, b_f1: float, a_f1: float, b_total_ms: float, a_total_ms: float
-) -> None:
-    graph_df = pd.DataFrame(
-        [
-            {"Metric": "Exact Match", "Baseline": b_em, "Advanced": a_em},
-            {"Metric": "Token F1", "Baseline": b_f1, "Advanced": a_f1},
-            {"Metric": "Total Latency (ms)", "Baseline": b_total_ms, "Advanced": a_total_ms},
-        ]
-    )
-    st.markdown("### Comparison Graph")
-    st.bar_chart(graph_df.set_index("Metric"))
+def render_metricwise_comparison_graphs(b_result, a_result, b_em: float, a_em: float, b_f1: float, a_f1: float) -> None:
+    st.markdown("### Full Metrics Comparison (Separate Graphs)")
+    metric_rows = [
+        ("Exact Match", b_em, a_em),
+        ("Token F1", b_f1, a_f1),
+        ("Total Latency (ms)", b_result.total_time_ms, a_result.total_time_ms),
+        ("Cost (USD)", b_result.cost_usd, a_result.cost_usd),
+        ("Retrieval (ms)", b_result.retrieval_time_ms, a_result.retrieval_time_ms),
+        ("Generation (ms)", b_result.generation_time_ms, a_result.generation_time_ms),
+    ]
+    for metric_name, b_val, a_val in metric_rows:
+        st.markdown(f"#### {metric_name}")
+        metric_df = pd.DataFrame(
+            [
+                {"Pipeline": "Baseline", "Value": b_val},
+                {"Pipeline": "Advanced", "Value": a_val},
+            ]
+        )
+        metric_df["Pipeline"] = pd.Categorical(
+            metric_df["Pipeline"], categories=["Baseline", "Advanced"], ordered=True
+        )
+        metric_df = metric_df.sort_values("Pipeline").set_index("Pipeline")
+        st.bar_chart(metric_df, height=180, use_container_width=True)
 
 
 def render_benchmark_comparison_graphs(table_df: pd.DataFrame) -> None:
     st.markdown("### Benchmark Comparison Graphs")
     acc_df = table_df[["question", "baseline_f1", "advanced_f1"]].set_index("question")
+    em_df = table_df[["question", "baseline_em", "advanced_em"]].set_index("question")
     lat_df = table_df[["question", "baseline_total_ms", "advanced_total_ms"]].set_index("question")
 
-    g1, g2 = st.columns(2)
-    with g1:
-        st.caption("Per-question Token F1")
-        st.line_chart(acc_df)
-    with g2:
-        st.caption("Per-question Total Latency (ms)")
-        st.line_chart(lat_df)
+    st.markdown("#### Token F1 Comparison")
+    st.line_chart(acc_df, use_container_width=True)
+
+    st.markdown("#### Exact Match Comparison")
+    st.line_chart(em_df, use_container_width=True)
+
+    st.markdown("#### Total Latency Comparison (ms)")
+    st.line_chart(lat_df, use_container_width=True)
+
+
+def render_model_summary(mode: str, baseline_override: dict, advanced_override: dict) -> None:
+    st.markdown("### Active Model Configuration")
+    c1, c2, c3 = st.columns(3)
+    c1.markdown(
+        f'<div class="section-card"><b>Mode</b><br><span class="mono">{mode}</span></div>',
+        unsafe_allow_html=True,
+    )
+    c2.markdown(
+        (
+            '<div class="section-card"><b>Baseline</b><br>'
+            f'<span class="mono">{baseline_override["provider"]} / {baseline_override["model"]}</span></div>'
+        ),
+        unsafe_allow_html=True,
+    )
+    c3.markdown(
+        (
+            '<div class="section-card"><b>Advanced</b><br>'
+            f'<span class="mono">{advanced_override["provider"]} / {advanced_override["model"]}</span></div>'
+        ),
+        unsafe_allow_html=True,
+    )
 
 
 top_contexts_to_show = 4
@@ -254,6 +292,8 @@ if not ok_base:
     st.warning(f"Baseline config: {msg_base}")
 if not ok_adv:
     st.warning(f"Advanced config: {msg_adv}")
+else:
+    st.caption("API key input is optional. App uses environment keys when UI key is empty.")
 
 uploaded_docs = st.file_uploader(
     "Upload source documents (.txt, .pdf)",
@@ -265,29 +305,31 @@ if not uploaded_docs:
     st.info("Upload at least one TXT or PDF document to start.")
     st.stop()
 
-left, right = st.columns([2, 1])
+left, right, extra = st.columns([2, 1, 1])
 with left:
     st.success(f"{len(uploaded_docs)} file(s) uploaded.")
 with right:
-    st.caption("Supported: TXT, PDF")
+    st.info("Supported: TXT, PDF")
+with extra:
+    st.info(f"Top contexts shown: {top_contexts_to_show}")
 
 with st.expander("Uploaded file list", expanded=False):
     for f in uploaded_docs:
         st.write(f"- {f.name} ({round(f.size / 1024, 2)} KB)")
 
-if not (ok_base and ok_adv):
-    st.info("Fix model settings above, then run comparison or benchmark.")
-    st.stop()
-
 try:
     with st.spinner("Indexing uploaded documents and building pipelines..."):
         baseline_pipeline, advanced_pipeline, indexed_docs = build_pipelines_from_uploads(
-            uploaded_docs, baseline_override, advanced_override
+            uploaded_docs,
+            baseline_override if ok_base else {"provider": "extractive"},
+            advanced_override if ok_adv else {"provider": "extractive"},
         )
     st.success(f"Indexed {len(indexed_docs)} document chunks for retrieval.")
 except Exception as exc:
     st.error(f"Failed to build pipelines from uploads: {exc}")
     st.stop()
+
+render_model_summary(mode=mode, baseline_override=baseline_override, advanced_override=advanced_override)
 
 interactive_tab, benchmark_tab = st.tabs(["Interactive Compare", "Dataset Benchmark"])
 
@@ -306,6 +348,12 @@ with interactive_tab:
 
     run_interactive = st.button("Run Interactive Comparison", type="primary", use_container_width=True)
     if run_interactive:
+        if not (ok_base and ok_adv):
+            st.error(
+                "Model settings are incomplete for API mode. Add key in UI or set env key, "
+                "or switch provider to extractive."
+            )
+            st.stop()
         if not question.strip():
             st.warning("Please enter a question.")
             st.stop()
@@ -356,14 +404,7 @@ with interactive_tab:
                 model=advanced_override["model"],
             )
 
-        render_interactive_comparison_graph(
-            b_em=b_em,
-            a_em=a_em,
-            b_f1=b_f1,
-            a_f1=a_f1,
-            b_total_ms=b.total_time_ms,
-            a_total_ms=a.total_time_ms,
-        )
+        render_metricwise_comparison_graphs(b, a, b_em, a_em, b_f1, a_f1)
 
         st.session_state["last_interactive"] = {
             "question": question,
@@ -388,6 +429,12 @@ with benchmark_tab:
 
     run_benchmark = st.button("Run Benchmark", use_container_width=True)
     if run_benchmark:
+        if not (ok_base and ok_adv):
+            st.error(
+                "Model settings are incomplete for API mode. Add key in UI or set env key, "
+                "or switch provider to extractive."
+            )
+            st.stop()
         if qa_file is None:
             st.warning("Please upload a QA JSONL file first.")
             st.stop()
@@ -421,19 +468,8 @@ with benchmark_tab:
         lead_2.metric("Delta Exact Match (A-B)", f'{d["avg_exact_match"]:.4f}')
         lead_3.metric("Delta Total Latency ms (A-B)", f'{d["avg_total_time_ms"]:.3f}')
 
-        st.caption(
-            f"Baseline: {baseline_override['provider']} / {baseline_override['model']} | "
-            f"Advanced: {advanced_override['provider']} / {advanced_override['model']} | "
-            f"Mode: {mode}"
-        )
-
-        s1, s2 = st.columns(2)
-        with s1:
-            st.markdown("### Baseline Summary")
-            st.json(b)
-        with s2:
-            st.markdown("### Advanced Summary")
-            st.json(a)
+        with st.expander("Benchmark Metadata", expanded=False):
+            st.json(summary["generator_metadata"])
 
         summary_chart_df = pd.DataFrame(
             [
@@ -450,6 +486,8 @@ with benchmark_tab:
                 "reference_answer": row["reference_answer"],
                 "baseline_answer": row["baseline"]["predicted_answer"],
                 "advanced_answer": row["advanced"]["predicted_answer"],
+                "baseline_em": row["baseline"]["exact_match"],
+                "advanced_em": row["advanced"]["exact_match"],
                 "baseline_f1": row["baseline"]["token_f1"],
                 "advanced_f1": row["advanced"]["token_f1"],
                 "baseline_total_ms": row["baseline"]["total_time_ms"],
@@ -458,12 +496,36 @@ with benchmark_tab:
             for row in paired_rows
         ]
         table_df = pd.DataFrame(rows)
-        st.markdown("### Per-Question Comparison")
-        st.dataframe(table_df, use_container_width=True)
-        render_benchmark_comparison_graphs(table_df)
+        st.markdown("### Benchmark Results")
+        table_tab, graph_tab, raw_tab = st.tabs(["Table", "Graphs", "Raw Summaries"])
+        with table_tab:
+            st.dataframe(
+                table_df.style.format(
+                    {
+                        "baseline_f1": "{:.4f}",
+                        "advanced_f1": "{:.4f}",
+                        "baseline_em": "{:.4f}",
+                        "advanced_em": "{:.4f}",
+                        "baseline_total_ms": "{:.2f}",
+                        "advanced_total_ms": "{:.2f}",
+                    }
+                ),
+                use_container_width=True,
+            )
+        with graph_tab:
+            render_benchmark_comparison_graphs(table_df)
+        with raw_tab:
+            s1, s2 = st.columns(2)
+            with s1:
+                st.markdown("#### Baseline Summary")
+                st.json(b)
+            with s2:
+                st.markdown("#### Advanced Summary")
+                st.json(a)
 
         summary_json = json.dumps(summary, indent=2)
         paired_jsonl = "\n".join([json.dumps(r, ensure_ascii=False) for r in paired_rows])
+        st.markdown("### Downloads")
         d1, d2 = st.columns(2)
         with d1:
             st.download_button(
