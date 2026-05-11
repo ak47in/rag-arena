@@ -1,0 +1,22 @@
+top_k: 4
+multi_hop: true
+use_query_rewrite: true
+use_reranker: true
+chunking:
+  enabled: true
+  chunk_size_words: 120
+  overlap_words: 30
+retrieval:
+  k1: 1.5
+  b: 0.75
+  use_dense: false
+  dense_model: sentence-transformers/all-MiniLM-L6-v2
+  hybrid_alpha: 0.5
+generation:
+  provider: extractive
+  # To use API generation instead:
+  # provider: openai
+  # model: gpt-4.1-mini
+  # input_cost_per_1k: 0.0003
+  # output_cost_per_1k: 0.0012
+

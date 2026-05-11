@@ -1,0 +1,6 @@
+{"question":"What does RAG combine?","answer":"RAG combines document retrieval with text generation."}
+{"question":"What is one limitation of baseline RAG?","answer":"It may miss relevant evidence when queries are ambiguous."}
+{"question":"Why use hybrid retrieval in advanced RAG?","answer":"Hybrid retrieval improves recall by combining lexical and dense retrieval."}
+{"question":"What latency metrics are important in RAG evaluation?","answer":"Retrieval latency, generation latency, and end-to-end latency are important."}
+{"question":"What do ablation studies usually compare in RAG systems?","answer":"They compare top-k settings, reranking, query rewriting, and retrieval strategies."}
+

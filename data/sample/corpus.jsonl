@@ -1,0 +1,7 @@
+{"doc_id":"doc_1","text":"Retrieval-Augmented Generation (RAG) combines document retrieval with text generation. A retriever fetches relevant passages from a knowledge source, and a generator uses those passages to produce grounded answers.","metadata":{"topic":"rag_basics"}}
+{"doc_id":"doc_2","text":"Baseline RAG usually uses a single retrieval strategy and directly sends top-k passages to a language model. It is simple and fast but may miss relevant evidence when queries are ambiguous.","metadata":{"topic":"baseline"}}
+{"doc_id":"doc_3","text":"Advanced RAG often includes query rewriting, reranking, and hybrid retrieval. Query rewriting expands or clarifies user intent. Reranking improves passage ordering. Hybrid retrieval combines lexical and dense retrieval for better recall.","metadata":{"topic":"advanced"}}
+{"doc_id":"doc_4","text":"Latency in RAG systems can be measured as retrieval latency, generation latency, and end-to-end latency. Advanced methods may improve answer quality while adding computational overhead.","metadata":{"topic":"latency"}}
+{"doc_id":"doc_5","text":"Cost in RAG evaluations depends on embedding computation, reranking models, and language model calls. Teams often trade off higher accuracy against longer latency and increased API or infrastructure cost.","metadata":{"topic":"cost"}}
+{"doc_id":"doc_6","text":"Ablation studies in RAG commonly compare top-k values, reranking vs no reranking, query rewriting vs original query, and dense-only vs lexical-only vs hybrid retrieval.","metadata":{"topic":"ablation"}}
+
