@@ -25,6 +25,11 @@ python -m streamlit run app/streamlit_app.py
 ### App Features
 
 - Upload source documents: `.txt` and `.pdf`
+- Model settings panel:
+  - Providers: `openai`, `gemini`, `openrouter`, `extractive`
+  - Compare modes: `same_model` (fair) or `separate_model` (flex)
+  - API key input in UI with environment fallback
+  - Optional input/output token pricing for cost estimation
 - Interactive compare:
   - Ask a question
   - Enter a correct/reference answer
@@ -42,6 +47,20 @@ Each line should be a JSON object:
 ```json
 {"question":"What is RAG?","answer":"RAG combines retrieval and generation."}
 ```
+
+### API Key Precedence
+
+- UI key input is used first (session only).
+- If UI key is empty, app falls back to environment variables:
+  - OpenAI: `OPENAI_API_KEY`
+  - Gemini: `GEMINI_API_KEY` or `GOOGLE_API_KEY`
+  - OpenRouter: `OPENROUTER_API_KEY`
+
+### Recommended Model IDs
+
+- OpenAI: `gpt-4.1-mini`
+- Gemini: `gemini-2.5-flash`
+- OpenRouter: `openai/gpt-4o-mini`
 
 ## CLI Benchmark
 

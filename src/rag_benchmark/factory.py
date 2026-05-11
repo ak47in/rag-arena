@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .generation import ExtractiveGenerator, OpenAIGenerator
+from .generation import build_generator_from_config
 from .pipeline import AdvancedRAGPipeline, BaselineRAGPipeline
 from .query_rewrite import HeuristicQueryRewriter
 from .rerank import OverlapReranker
@@ -8,9 +8,14 @@ from .retrieval import DenseRetriever, HybridRetriever, LexicalRetriever
 from .types import Document
 
 
-def build_pipeline(mode: str, documents: list[Document], cfg: dict):
+def build_pipeline(
+    mode: str,
+    documents: list[Document],
+    cfg: dict,
+    generation_override: dict | None = None,
+):
     retrieval_cfg = cfg.get("retrieval", {})
-    generation_cfg = cfg.get("generation", {})
+    generation_cfg = {**cfg.get("generation", {}), **(generation_override or {})}
     top_k = int(cfg.get("top_k", 4))
 
     lexical = LexicalRetriever(
@@ -28,14 +33,7 @@ def build_pipeline(mode: str, documents: list[Document], cfg: dict):
             ),
         )
 
-    if generation_cfg.get("provider", "extractive") == "openai":
-        generator = OpenAIGenerator(
-            model=generation_cfg.get("model", "gpt-4.1-mini"),
-            input_cost_per_1k=float(generation_cfg.get("input_cost_per_1k", 0.0003)),
-            output_cost_per_1k=float(generation_cfg.get("output_cost_per_1k", 0.0012)),
-        )
-    else:
-        generator = ExtractiveGenerator()
+    generator = build_generator_from_config(generation_cfg)
 
     if mode == "baseline":
         return BaselineRAGPipeline(retriever=lexical, generator=generator, top_k=top_k)
@@ -56,4 +54,3 @@ def build_pipeline(mode: str, documents: list[Document], cfg: dict):
         )
 
     raise ValueError(f"Unsupported mode: {mode}")
-

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -45,7 +46,60 @@ def load_configs():
     return baseline_cfg or {}, advanced_cfg or {}
 
 
-def build_pipelines_from_uploads(uploaded_files):
+def env_key_for_provider(provider: str) -> str | None:
+    p = provider.lower()
+    if p == "openai":
+        return os.getenv("OPENAI_API_KEY")
+    if p == "gemini":
+        return os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if p == "openrouter":
+        return os.getenv("OPENROUTER_API_KEY")
+    return None
+
+
+def provider_model_defaults(provider: str) -> str:
+    p = provider.lower()
+    if p == "openai":
+        return "gpt-4.1-mini"
+    if p == "gemini":
+        return "gemini-2.5-flash"
+    if p == "openrouter":
+        return "openai/gpt-4o-mini"
+    return "extractive"
+
+
+def generation_override_from_ui(
+    provider: str,
+    model: str,
+    api_key: str,
+    input_cost_per_1k: float,
+    output_cost_per_1k: float,
+) -> dict:
+    return {
+        "provider": provider.lower(),
+        "model": model.strip(),
+        "api_key": api_key.strip() or None,
+        "input_cost_per_1k": input_cost_per_1k,
+        "output_cost_per_1k": output_cost_per_1k,
+    }
+
+
+def validate_override(override: dict) -> tuple[bool, str]:
+    provider = str(override.get("provider", "extractive")).lower()
+    if provider == "extractive":
+        return True, "Local extractive mode (no API key required)"
+    has_key = bool(override.get("api_key")) or bool(env_key_for_provider(provider))
+    if not has_key:
+        if provider == "openai":
+            return False, "Missing key: provide OpenAI key in UI or set OPENAI_API_KEY."
+        if provider == "gemini":
+            return False, "Missing key: provide Gemini key in UI or set GEMINI_API_KEY / GOOGLE_API_KEY."
+        if provider == "openrouter":
+            return False, "Missing key: provide OpenRouter key in UI or set OPENROUTER_API_KEY."
+    return True, "OK"
+
+
+def build_pipelines_from_uploads(uploaded_files, baseline_override: dict, advanced_override: dict):
     baseline_cfg, advanced_cfg = load_configs()
     file_payloads = [(f.name, f.getvalue()) for f in uploaded_files]
     docs = load_documents_from_uploads(file_payloads)
@@ -57,8 +111,12 @@ def build_pipelines_from_uploads(uploaded_files):
             chunk_size_words=int(chunk_cfg.get("chunk_size_words", 120)),
             overlap_words=int(chunk_cfg.get("overlap_words", 30)),
         )
-    baseline_pipeline = build_pipeline("baseline", docs, baseline_cfg)
-    advanced_pipeline = build_pipeline("advanced", docs, advanced_cfg)
+    baseline_pipeline = build_pipeline(
+        "baseline", docs, baseline_cfg, generation_override=baseline_override
+    )
+    advanced_pipeline = build_pipeline(
+        "advanced", docs, advanced_cfg, generation_override=advanced_override
+    )
     return baseline_pipeline, advanced_pipeline, docs
 
 
@@ -74,8 +132,11 @@ def pick_winner(b_f1: float, a_f1: float, b_latency_ms: float, a_latency_ms: flo
     return "Tie"
 
 
-def pipeline_card(title: str, result, em: float, f1: float, top_contexts_to_show: int) -> None:
+def pipeline_card(
+    title: str, result, em: float, f1: float, top_contexts_to_show: int, provider: str, model: str
+) -> None:
     st.subheader(title)
+    st.caption(f"Provider: {provider} | Model: {model}")
     st.markdown("**Answer**")
     st.write(result.predicted_answer)
 
@@ -131,6 +192,69 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+with st.expander("Model Settings", expanded=True):
+    mode = st.radio(
+        "Comparison mode",
+        options=["same_model", "separate_model"],
+        format_func=lambda x: "Same model (fair)" if x == "same_model" else "Separate model (flex)",
+        horizontal=True,
+    )
+
+    providers = ["openai", "gemini", "openrouter", "extractive"]
+    left, right = st.columns(2)
+    with left:
+        base_provider = st.selectbox("Baseline provider", providers, index=0)
+        base_model = st.text_input("Baseline model", value=provider_model_defaults(base_provider))
+        base_key = st.text_input("Baseline API key (optional, UI override)", type="password")
+        base_in_cost = st.number_input("Baseline input cost /1k tokens (USD)", min_value=0.0, value=0.0)
+        base_out_cost = st.number_input(
+            "Baseline output cost /1k tokens (USD)", min_value=0.0, value=0.0
+        )
+
+    if mode == "same_model":
+        adv_provider = base_provider
+        adv_model = base_model
+        adv_key = base_key
+        adv_in_cost = base_in_cost
+        adv_out_cost = base_out_cost
+        with right:
+            st.caption("Advanced will reuse baseline model settings in same-model mode.")
+            st.write(f"Provider: `{adv_provider}`")
+            st.write(f"Model: `{adv_model}`")
+    else:
+        with right:
+            adv_provider = st.selectbox("Advanced provider", providers, index=0)
+            adv_model = st.text_input("Advanced model", value=provider_model_defaults(adv_provider))
+            adv_key = st.text_input("Advanced API key (optional, UI override)", type="password")
+            adv_in_cost = st.number_input(
+                "Advanced input cost /1k tokens (USD)", min_value=0.0, value=0.0
+            )
+            adv_out_cost = st.number_input(
+                "Advanced output cost /1k tokens (USD)", min_value=0.0, value=0.0
+            )
+
+baseline_override = generation_override_from_ui(
+    provider=base_provider,
+    model=base_model,
+    api_key=base_key,
+    input_cost_per_1k=base_in_cost,
+    output_cost_per_1k=base_out_cost,
+)
+advanced_override = generation_override_from_ui(
+    provider=adv_provider,
+    model=adv_model,
+    api_key=adv_key,
+    input_cost_per_1k=adv_in_cost,
+    output_cost_per_1k=adv_out_cost,
+)
+
+ok_base, msg_base = validate_override(baseline_override)
+ok_adv, msg_adv = validate_override(advanced_override)
+if not ok_base:
+    st.warning(f"Baseline config: {msg_base}")
+if not ok_adv:
+    st.warning(f"Advanced config: {msg_adv}")
+
 uploaded_docs = st.file_uploader(
     "Upload source documents (.txt, .pdf)",
     type=["txt", "pdf"],
@@ -151,9 +275,15 @@ with st.expander("Uploaded file list", expanded=False):
     for f in uploaded_docs:
         st.write(f"- {f.name} ({round(f.size / 1024, 2)} KB)")
 
+if not (ok_base and ok_adv):
+    st.info("Fix model settings above, then run comparison or benchmark.")
+    st.stop()
+
 try:
-    with st.spinner("Indexing uploaded documents..."):
-        baseline_pipeline, advanced_pipeline, indexed_docs = build_pipelines_from_uploads(uploaded_docs)
+    with st.spinner("Indexing uploaded documents and building pipelines..."):
+        baseline_pipeline, advanced_pipeline, indexed_docs = build_pipelines_from_uploads(
+            uploaded_docs, baseline_override, advanced_override
+        )
     st.success(f"Indexed {len(indexed_docs)} document chunks for retrieval.")
 except Exception as exc:
     st.error(f"Failed to build pipelines from uploads: {exc}")
@@ -206,9 +336,25 @@ with interactive_tab:
 
         c1, c2 = st.columns(2)
         with c1:
-            pipeline_card("Baseline RAG", b, b_em, b_f1, top_contexts_to_show)
+            pipeline_card(
+                "Baseline RAG",
+                b,
+                b_em,
+                b_f1,
+                top_contexts_to_show,
+                provider=baseline_override["provider"],
+                model=baseline_override["model"],
+            )
         with c2:
-            pipeline_card("Advanced RAG", a, a_em, a_f1, top_contexts_to_show)
+            pipeline_card(
+                "Advanced RAG",
+                a,
+                a_em,
+                a_f1,
+                top_contexts_to_show,
+                provider=advanced_override["provider"],
+                model=advanced_override["model"],
+            )
 
         render_interactive_comparison_graph(
             b_em=b_em,
@@ -224,6 +370,11 @@ with interactive_tab:
             "winner": winner,
             "baseline_answer": b.predicted_answer,
             "advanced_answer": a.predicted_answer,
+            "baseline_provider": baseline_override["provider"],
+            "baseline_model": baseline_override["model"],
+            "advanced_provider": advanced_override["provider"],
+            "advanced_model": advanced_override["model"],
+            "mode": mode,
         }
 
     if st.session_state.get("last_interactive"):
@@ -250,14 +401,31 @@ with benchmark_tab:
         with st.spinner("Running benchmark for baseline and advanced pipelines..."):
             summary, paired_rows = evaluate_two_pipelines(baseline_pipeline, advanced_pipeline, qa_rows)
 
+        summary["generator_metadata"] = {
+            "baseline_provider": baseline_override["provider"],
+            "baseline_model": baseline_override["model"],
+            "advanced_provider": advanced_override["provider"],
+            "advanced_model": advanced_override["model"],
+            "mode": mode,
+        }
+
+        for row in paired_rows:
+            row["generator_metadata"] = summary["generator_metadata"]
+
         b = summary["baseline"]
         a = summary["advanced"]
         d = summary["delta"]
 
         lead_1, lead_2, lead_3 = st.columns(3)
-        lead_1.metric("Δ Token F1 (A-B)", f'{d["avg_token_f1"]:.4f}')
-        lead_2.metric("Δ Exact Match (A-B)", f'{d["avg_exact_match"]:.4f}')
-        lead_3.metric("Δ Total Latency ms (A-B)", f'{d["avg_total_time_ms"]:.3f}')
+        lead_1.metric("Delta Token F1 (A-B)", f'{d["avg_token_f1"]:.4f}')
+        lead_2.metric("Delta Exact Match (A-B)", f'{d["avg_exact_match"]:.4f}')
+        lead_3.metric("Delta Total Latency ms (A-B)", f'{d["avg_total_time_ms"]:.3f}')
+
+        st.caption(
+            f"Baseline: {baseline_override['provider']} / {baseline_override['model']} | "
+            f"Advanced: {advanced_override['provider']} / {advanced_override['model']} | "
+            f"Mode: {mode}"
+        )
 
         s1, s2 = st.columns(2)
         with s1:
